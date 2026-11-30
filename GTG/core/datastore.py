@@ -96,8 +96,12 @@ class TagStats:
 
 
     def _do_recalculate(self) -> bool:
-        self.recalculate_all()
-        self.recalculation_scheduled = False
+        try:
+            self.recalculate_all()
+        finally:
+            # Even after an error, or no recalculation would ever be
+            # scheduled again and the counts would stay frozen.
+            self.recalculation_scheduled = False
         return False # see GLib.idle_add
 
 
