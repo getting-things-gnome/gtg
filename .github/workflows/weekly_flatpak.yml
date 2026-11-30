@@ -14,6 +14,10 @@ jobs:
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
       options: --privileged
+      # Keep the preinstalled SDK off overlayfs: updating it there fails
+      # with EXDEV on hosts where redirect_dir is disabled.
+      volumes:
+        - /var/lib/flatpak
     steps:
     - uses: actions/checkout@v4
     - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
