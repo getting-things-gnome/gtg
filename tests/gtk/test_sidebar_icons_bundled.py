@@ -9,7 +9,11 @@ from gi.repository import Gtk
 from GTG.core.dirs import local_rootdir
 
 SIDEBAR = os.path.join(local_rootdir, 'GTG', 'gtk', 'browser', 'sidebar.py')
-BUNDLED = os.path.join(local_rootdir, 'data', 'icons')
+# The icons are not installed next to the GTG package: look for them in the
+# source tree, so that the test also works against an installed GTG (CI).
+SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+BUNDLED = os.path.join(SOURCE_ROOT, 'data', 'icons')
 
 
 class SidebarIconsTest(TestCase):
