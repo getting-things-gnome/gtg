@@ -20,7 +20,13 @@ SOURCES = Path(__file__).resolve().parents[2] / 'GTG'
 
 def formatted_before_lookup(path):
     source = path.read_text(encoding='utf-8')
-    for node in ast.walk(ast.parse(source)):
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        # Newer syntax than the running Python understands, such as the
+        # match statement on Python 3.9: that file cannot be checked here.
+        return
+    for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         name = getattr(node.func, 'id', getattr(node.func, 'attr', None))
