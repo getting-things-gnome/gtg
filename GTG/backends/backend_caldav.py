@@ -70,6 +70,9 @@ DAV_IGNORE = {'last-modified',  # often updated alone by GTG
               'sequence',  # internal DAV value, only set by translator
               'percent-complete',  # calculated on subtask and status
               'completed',  # GTG date is constrained
+              'created',  # a date-only added date is written as local
+                          # midnight in UTC, which never reads back equal
+                          # east of UTC
               'uid',  # identity, not a change: for non-UUID server
                       # UIDs the task id is a uuid5 mapping and the two
                       # sides legitimately never match (see
@@ -374,7 +377,12 @@ class Backend(PeriodicImportBackend):
                                   todo.instance.vtodo)
             logger.info('SYNCING updating todo %r', todo)
             try:
-                todo.save()
+                # SEQUENCE was bumped above: the library must not bump it
+                # again, or the next import re-applies our own push
+                todo.save(increase_seqno=False)
+                # caldav 2.0 to 2.2 ignore increase_seqno: keep in step
+                SEQUENCE.write_gtg(task, SEQUENCE.get_dav(todo),
+                                   self.namespace)
             except caldav.lib.error.DAVError:
                 logger.exception('Something went wrong while updating '
                                  '%r => %r', task, todo)
@@ -404,6 +412,8 @@ class Backend(PeriodicImportBackend):
             logger.exception('Something went wrong while creating '
                              '%r => %r', task, new_todo)
             return
+        # the library bumped SEQUENCE on creation: keep it in step
+        SEQUENCE.write_gtg(task, SEQUENCE.get_dav(new_todo), self.namespace)
         uid = UID_FIELD.get_dav(todo=new_todo)
         self._cache.set_todo(new_todo, str(uid_to_task_id(uid)))
 
@@ -1109,9 +1119,11 @@ class Description(Field):
         return False
 
     def write_gtg(self, task: Task, value, namespace: str = None):
-        hash_, text = value
-        if hash_ and hash_ == self._get_content_hash(task.content):
-            logger.debug('not writing %r from vtodo, hash matches', task)
+        __, text = value
+        if text == self._extract_plain_text(task):
+            # the remote text is GTG's own plain-text projection of the
+            # local content: keep the content, its tags and subtask links
+            logger.debug('not writing %r from vtodo, same text', task)
             return
         return super().write_gtg(task, text)
 
