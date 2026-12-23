@@ -986,10 +986,21 @@ class TaskStore(BaseStore[Task]):
                 task.status = Status.DISMISSED
                 task.is_active = False
 
-            # Dates
-            done_element = dates.find('done')
-            if done_element is not None and done_element.text is not None:
-                closed = Date.parse(done_element.text)
+            # Dates. An unreadable date must not abort the loading of
+            # the whole file (#940): drop it with a warning instead.
+            def read_date(field, parse=Date.parse):
+                text = dates.findtext(field)
+                if not text:
+                    return None
+                try:
+                    return parse(text)
+                except ValueError:
+                    log.warning('Task %s has an invalid %s date %r, '
+                                'ignoring it', tid, field, text)
+                    return None
+
+            closed = read_date('done')
+            if closed:
                 task.date_closed = closed
             elif task.status is not Status.ACTIVE:
                 # A closed task without a closed date is invisible to
@@ -1003,21 +1014,21 @@ class TaskStore(BaseStore[Task]):
                             'back on the modification date', tid)
                 task.date_closed = Date(str(task.date_modified)[:10])
 
-            fuzzy_due_date = Date.parse(dates.findtext('fuzzyDue'))
-            due_date = Date.parse(dates.findtext('due'))
+            fuzzy_due_date = read_date('fuzzyDue')
+            due_date = read_date('due')
 
             if fuzzy_due_date:
                 task.date_due = fuzzy_due_date
             elif due_date:
                 task.date_due = due_date
 
-            fuzzy_start = dates.findtext('fuzzyStart')
-            start = dates.findtext('start')
+            fuzzy_start = read_date('fuzzyStart', parse=Date)
+            start = read_date('start', parse=Date)
 
             if fuzzy_start:
-                task.date_start = Date(fuzzy_start)
+                task.date_start = fuzzy_start
             elif start:
-                task.date_start = Date(start)
+                task.date_start = start
 
             taglist = element.find('tags')
 
