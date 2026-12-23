@@ -10,12 +10,18 @@ the dialog did not get the exception that had just been caught. The
 dialog function is replaced by a mock: these tests need no display.
 """
 
-from unittest import TestCase
+from unittest import TestCase, skipIf
 from unittest.mock import Mock, patch
 
-from GTG.gtk.application import Application
+try:
+    from GTG.gtk.application import Application
+except SyntaxError:
+    # GTG.gtk.action_row uses a match statement, which needs Python
+    # 3.10, while CI runs Python 3.9.
+    Application = None
 
 
+@skipIf(Application is None, 'GTG.gtk.application needs Python 3.10')
 class CaughtExceptionDialogTest(TestCase):
 
     def _failing_app(self, error):
