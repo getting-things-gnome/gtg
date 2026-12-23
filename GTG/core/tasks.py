@@ -32,7 +32,7 @@ from operator import attrgetter
 
 from lxml.etree import Element, _Element, SubElement, CDATA
 
-from GTG.core.base_store import BaseStore, StoreItem
+from GTG.core.base_store import BaseStore, StoreItem, xml_text
 from GTG.core.tags import Tag, TagStore
 from GTG.core.dates import Date
 
@@ -1062,7 +1062,7 @@ class TaskStore(BaseStore[Task]):
             element.set('status', task.status.value)
 
             title = SubElement(element, 'title')
-            title.text = task.title
+            title.text = xml_text(task.title)
 
             tags = SubElement(element, 'tags')
 
@@ -1097,7 +1097,7 @@ class TaskStore(BaseStore[Task]):
                 sub.text = str(subtask.id)
 
             content = SubElement(element, 'content')
-            text = task.content
+            text = xml_text(task.content)
 
             # Poor man's encoding.
             # CDATA's only poison is this combination of characters.

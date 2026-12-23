@@ -23,6 +23,7 @@ from gi.repository import GObject, GLib # type: ignore[import-untyped]
 
 from uuid import UUID
 import logging
+import re
 import threading
 
 from lxml.etree import _Element
@@ -33,6 +34,16 @@ from typing_extensions import Self
 log = logging.getLogger(__name__)
 
 S = TypeVar('S',bound='StoreItem')
+
+# Characters XML 1.0 cannot hold. lxml refuses them with ValueError, which
+# would make every save fail (e.g. a form feed pasted into a title).
+_XML_ILLEGAL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
+
+
+def xml_text(value: str) -> str:
+    """Return value without the characters XML cannot store."""
+    return _XML_ILLEGAL.sub('', value)
+
 
 class StoreItem(GObject.Object):
     """Base class for items in BaseStore."""

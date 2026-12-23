@@ -27,7 +27,7 @@ import logging
 
 from lxml.etree import Element, _Element, SubElement
 
-from GTG.core.base_store import BaseStore, StoreItem
+from GTG.core.base_store import BaseStore, StoreItem, xml_text
 
 log = logging.getLogger(__name__)
 
@@ -155,8 +155,8 @@ class SavedSearchStore(BaseStore):
         for search in self.lookup.values():
             element = SubElement(root, self.XML_TAG)
             element.set('id', str(search.id))
-            element.set('name', search.name)
-            element.set('query', search.query)
+            element.set('name', xml_text(search.name))
+            element.set('query', xml_text(search.query))
 
         return root
 
