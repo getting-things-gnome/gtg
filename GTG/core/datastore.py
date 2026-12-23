@@ -246,13 +246,29 @@ class Datastore:
 
 
     def write_file(self, path: str) -> None:
-        """Generate and write xml file."""
+        """Generate and write xml file.
+
+        The tree is built first and written to a temporary file that
+        replaces path only once it is complete and flushed to disk, so
+        a failure at any point leaves the previous file untouched."""
 
         tree = self.generate_xml()
+        temp_path = path + '.tmp'
 
-        with open(path, 'wb') as stream:
-            tree.write(stream, xml_declaration=True, pretty_print=True,
-                       encoding='UTF-8')
+        try:
+            with open(temp_path, 'wb') as stream:
+                tree.write(stream, xml_declaration=True, pretty_print=True,
+                           encoding='UTF-8')
+                stream.flush()
+                os.fsync(stream.fileno())
+
+            os.replace(temp_path, path)
+        except BaseException:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+            raise
 
 
     def save(self, path: Optional[str] = None) -> None:
@@ -260,13 +276,7 @@ class Datastore:
 
         path = path or self.data_path
         assert path is not None, "Failed to determine save location."
-        temp_file = path + '__'
         bench_start = 0.0
-
-        try:
-            os.rename(path, temp_file)
-        except IOError:
-            log.error('Error renaming temp file %r', temp_file)
 
         if log.isEnabledFor(logging.DEBUG):
             bench_start = time()
@@ -280,8 +290,8 @@ class Datastore:
 
         try:
             self.write_file(path)
-        except (IOError, FileNotFoundError):
-            log.error('Could not write XML file at %r', path)
+        except OSError as error:
+            log.error('Could not write XML file at %r: %r', path, error)
             return
 
 
@@ -289,8 +299,10 @@ class Datastore:
             log.debug('Saved file %s in %.2fms',
                       path, (time() - bench_start) * 1000)
 
+        # Older versions left this copy behind when a save failed. It is
+        # stale now and must not be loaded before the backups.
         try:
-            os.remove(temp_file)
+            os.remove(path + '__')
         except FileNotFoundError:
             pass
 
@@ -404,7 +416,7 @@ class Datastore:
         """Get path of backups which are backup/ directory."""
 
         dirname, filename = os.path.split(path)
-        backup_file = f"{filename}.bak.{i}" if i else filename
+        backup_file = f"{filename}.bak.{i}" if i is not None else filename
 
         return os.path.join(dirname, 'backup', backup_file)
 
@@ -500,8 +512,9 @@ class Datastore:
         ]
 
         # Add backup files
+        # write_backups keeps .bak.0 to .bak.BACKUPS_NUMBER
         files += [self.get_backup_path(path, i)
-                  for i in range(self.BACKUPS_NUMBER)]
+                  for i in range(self.BACKUPS_NUMBER + 1)]
 
 
         for index, filepath in enumerate(files):
