@@ -11,7 +11,8 @@ from GTG.backends.backend_caldav import (CATEGORIES, CHILDREN_FIELD,
                                          Recurrence,
                                          DAV_IGNORE, PARENT_FIELD, UID_FIELD,
                                          Backend, DueDateField, SORT_ORDER,
-                                         Translator, uid_to_task_id)
+                                         Translator, remote_uid,
+                                         uid_to_task_id)
 from GTG.core.datastore import Datastore
 from GTG.core.dates import LOCAL_TIMEZONE, Date
 from GTG.core.tasks import Task, Status
@@ -621,6 +622,48 @@ class NonUuidUidRegressionTest(TestCase):
         # the projection decodes back to the exact calendar name
         stem = dav_tags[0][len('DAV_'):]
         self.assertEqual('Deck: Server', stem.replace('_', ' '))
+
+    def test_core_and_backend_map_non_uuid_ids_alike(self):
+        """The 0.6 CalDAV backend used the server UID as the local task
+        id. Loading the data file and syncing must turn that string into
+        the same UUID, or the two sides never recognize each other."""
+        from GTG.core.tasks import id_to_uuid
+        self.assertEqual(uid_to_task_id(self.NON_UUID_UID),
+                         id_to_uuid(self.NON_UUID_UID))
+
+    def test_first_sync_after_06_migration_keeps_the_local_task(self):
+        """A 0.6 task synced with a non-UUID UID, loaded by 0.7, must be
+        matched by the first import: neither deleted nor duplicated."""
+        from lxml import etree
+        data = etree.fromstring(
+            '<gtgData appVersion="0.6" xmlVersion="2">'
+            '<taglist><tag id="5f0b6c2e-1d1e-4c39-9f43-2a7e1f3c9b10"'
+            ' name="DAV_My_Calendar"/></taglist><searchlist/>'
+            '<tasklist><task id="' + self.NON_UUID_UID + '"'
+            ' status="Active" uuid="' + self.NON_UUID_UID + '">'
+            '<tags><tag>5f0b6c2e-1d1e-4c39-9f43-2a7e1f3c9b10</tag></tags>'
+            '<title>todo with a non-uuid uid</title>'
+            '<dates><added>2020-12-12</added>'
+            '<modified>2020-12-12 17:25:58</modified></dates>'
+            '<recurring enabled="false"><term>None</term></recurring>'
+            '<subtasks/><content>@DAV_My_Calendar</content>'
+            '</task></tasklist></gtgData>')
+        backend = self._backend()
+        backend.datastore.load_data(data)
+        local = next(iter(backend.datastore.tasks.lookup.values()))
+        calendar = Mock()
+        calendar.name = 'My Calendar'
+        calendar.todos.return_value = [self._todo(self.VTODO_NON_UUID)]
+        counts = {'created': 0, 'updated': 0, 'unchanged': 0, 'deleted': 0}
+        backend._import_calendar_todos(
+            calendar, datetime.now(LOCAL_TIMEZONE), counts)
+        self.assertEqual(0, counts['deleted'])
+        self.assertEqual(0, counts['created'])
+        self.assertEqual([local.id], list(backend.datastore.tasks.lookup))
+        # an unchanged todo is not refilled, but the task must still learn
+        # the server UID, or a later push sends its GTG id in RELATED-TO
+        self.assertEqual(self.NON_UUID_UID,
+                         remote_uid(local, backend.namespace))
 
 
 class MalformedTodoQuarantineTest(TestCase):
