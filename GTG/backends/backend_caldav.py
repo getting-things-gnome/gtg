@@ -682,6 +682,13 @@ class Backend(PeriodicImportBackend):
         if todo and getattr(todo, 'parent', None):
             logger.debug('Found from todo %r and %r', todo, todo.parent)
             return todo, todo.parent
+        # A calendar tag that matches none of our calendars means the
+        # task belongs to another CalDAV account (#1388): leave it to
+        # that account instead of pushing it into our default calendar.
+        if any(tag.name.lstrip('@').startswith(DAV_TAG_PREFIX)
+               for tag in task.tags):
+            logger.debug('%r has a calendar tag of another account', task)
+            return todo, None
         # fallback: use configured default calendar, or first available
         default_calendar = self._cache.get_calendar(name=self._parameters.get('default-calendar', 'gtg'))
         if not default_calendar:
