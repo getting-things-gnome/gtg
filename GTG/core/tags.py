@@ -29,7 +29,7 @@ import re
 from lxml.etree import Element, SubElement, _Element
 from typing import Dict, List, Set, Optional
 
-from GTG.core.base_store import BaseStore, StoreItem
+from GTG.core.base_store import BaseStore, StoreItem, xml_text
 
 log = logging.getLogger(__name__)
 
@@ -299,13 +299,13 @@ class TagStore(BaseStore[Tag]):
         for tag in self.lookup.values():
             element = SubElement(root, self.XML_TAG)
             element.set('id', str(tag.id))
-            element.set('name', tag.name)
+            element.set('name', xml_text(tag.name))
 
             if tag.color:
-                element.set('color', tag.color)
+                element.set('color', xml_text(tag.color))
 
             if tag.icon:
-                element.set('icon', tag.icon)
+                element.set('icon', xml_text(tag.icon))
 
 
             element.set('nonactionable', str(not tag.actionable))
