@@ -51,6 +51,15 @@ log = logging.getLogger(__name__)
 ID_NAMESPACE = uuid5(NAMESPACE_URL, 'gtg://core/tasks')
 
 
+def _is_valid_recurring_term(term: str) -> bool:
+    """True if the term is a recurrence period GTG can compute."""
+    try:
+        Date(datetime.datetime.now()).parse_from_date(term)
+    except ValueError:
+        return False
+    return True
+
+
 def id_to_uuid(task_id) -> UUID:
     if isinstance(task_id, UUID):
         return task_id
@@ -1019,6 +1028,29 @@ class TaskStore(BaseStore[Task]):
             elif start:
                 task.date_start = Date(start)
 
+            # Recurrence: restore the saved state as it is. set_recurring()
+            # is avoided on purpose, as it computes a new due date and
+            # pushes the recurrence down to the subtasks, which a load
+            # must not do (each subtask has its own <recurring> element).
+            recurring = element.find('recurring')
+            if recurring is not None:
+                term = recurring.findtext('term')
+                if term and term != 'None' and _is_valid_recurring_term(term):
+                    task.recurring_term = term
+                    task._is_recurring = recurring.get('enabled') == 'true'
+                elif term and term != 'None':
+                    log.warning('Task %s has an unknown recurring term %r, '
+                                'ignored', tid, term)
+                updated = recurring.findtext('updated_date')
+                # 0.6 wrote 9999-12-30 when the date was never set
+                if updated and not updated.startswith('9999'):
+                    try:
+                        task.recurring_updated_date = (
+                            datetime.datetime.fromisoformat(updated))
+                    except ValueError:
+                        log.warning('Task %s has an unreadable recurring '
+                                    'update date %r, ignored', tid, updated)
+
             taglist = element.find('tags')
 
             if taglist is not None:
@@ -1089,6 +1121,14 @@ class TaskStore(BaseStore[Task]):
             if task.date_start:
                 start = SubElement(dates, 'start')
                 start.text = str(task.date_start)
+
+            # Same layout as 0.6, so that 0.6 can still read the file
+            recurring = SubElement(element, 'recurring')
+            recurring.set('enabled', str(task._is_recurring).lower())
+            term = SubElement(recurring, 'term')
+            term.text = str(task.recurring_term)
+            updated = SubElement(recurring, 'updated_date')
+            updated.text = str(task.recurring_updated_date)
 
             subtasks = SubElement(element, 'subtasks')
 
