@@ -179,6 +179,14 @@ class Backend(PeriodicImportBackend):
         super().__init__(parameters)
         self._dav_client = None
         self._cache = TodoCache()
+        # ids of the tasks already loaded when this backend was attached
+        self._preexisting_tids = None
+
+    def register_datastore(self, datastore) -> None:
+        super().register_datastore(datastore)
+        # The data file is loaded before backends are registered: any
+        # task not in this snapshot was created during this session.
+        self._preexisting_tids = {str(tid) for tid in datastore.tasks.lookup}
 
     def initialize(self) -> None:
         super().initialize()
@@ -396,16 +404,19 @@ class Backend(PeriodicImportBackend):
 
     def _create_todo(self, task: Task, calendar: iCalendar):
         logger.info('SYNCING creating todo for %r', task)
-        new_todo, new_vtodo = None, Translator.fill_vtodo(
-            task, calendar.name, self.namespace)
-        try:
-            new_todo = calendar.add_todo(new_vtodo.serialize())
-        except caldav.lib.error.DAVError:
-            logger.exception('Something went wrong while creating '
-                             '%r => %r', task, new_todo)
-            return
+        new_vtodo = Translator.fill_vtodo(task, calendar.name,
+                                          self.namespace)
+        # A DAVError (refused, quota, network) propagates so the setting
+        # thread retries the push instead of forgetting the task.
+        new_todo = calendar.add_todo(new_vtodo.serialize())
         uid = UID_FIELD.get_dav(todo=new_todo)
         self._cache.set_todo(new_todo, str(uid_to_task_id(uid)))
+        # The server confirmed the task: record it as fill_task does
+        nmspc = {'namespace': self.namespace}
+        task.set_attribute(REMOTE_UID_ATTR, uid, **nmspc)
+        task.set_attribute("url", str(new_todo.url), **nmspc)
+        task.set_attribute("calendar_url", str(calendar.url), **nmspc)
+        task.set_attribute("calendar_name", calendar.name, **nmspc)
 
     def _remove_todo(self, uid: str, todo: iCalendar) -> None:
         logger.info('SYNCING removing todo for Task(%s)', uid)
@@ -439,21 +450,31 @@ class Backend(PeriodicImportBackend):
 
         Runs on the worker thread: it may hit the network (refetching
         one todo from the server) but must not mutate anything. Returns
-        None (leave the task alone), ('delete', uid) or
+        None (leave the task alone), ('delete', uid), ('push', uid) or
         ('update', task, todo) -- applied by _apply_calendar_import.
         """
         task = calendar_tasks[uid]
-        if import_started_on < task.date_added:
-            # created locally while the fetch was in flight
-            return None
         # On first run every todo was fetched, completed included: a
-        # task we did not see is gone from the server.
+        # task we did not see is gone from the server, unless it was
+        # created during this session and the server never had it. A
+        # task fetched earlier in this session (a first import that
+        # failed partway) was on the server: it is gone too.
         if not self._cache.initialized:
-            return ('delete', uid)
+            if (self._preexisting_tids is None
+                    or uid in self._preexisting_tids
+                    or self._cache.get_todo(uid) is not None):
+                return ('delete', uid)
+            return ('push', uid)
         # Later runs skip completed todos, so missing a closed task is
         # normal; an active one however should have been fetched.
         if task.status != TaskStatus.ACTIVE:
             return None
+        # Never seen on the server this session (neither imported nor
+        # created by a successful push): its push failed or has not run
+        # yet, e.g. a subtask that inherited the calendar tag. Push it
+        # again rather than delete it.
+        if self._cache.get_todo(uid) is None:
+            return ('push', uid)
         __, calendar = self._get_todo_and_calendar(task)
         if not calendar:
             logger.warning("Couldn't find calendar for %r", task)
@@ -573,6 +594,10 @@ class Backend(PeriodicImportBackend):
                     counts['deleted'] += 1
                     self._cache.del_todo(uid)
                     self.datastore.tasks.remove(UUID(uid))
+                elif action[0] == 'push':
+                    self.queue_set_task(UUID(action[1]))
+                    # relaunch a drain stopped by an earlier failure
+                    self.retry_pending_sync()
                 else:  # ('update', task, todo)
                     __, task, todo = action
                     result = self._update_task(task, todo, force=True)
