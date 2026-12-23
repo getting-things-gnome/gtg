@@ -164,7 +164,7 @@ def handle_response(dialog: ExceptionHandlerDialog, response: int):
 exception_dialog_queue = queue.Queue(maxsize=5)
 
 
-def do_error_dialog(exception, context: str = None, ignorable: bool = True, main_msg=None) -> None:
+def do_error_dialog(exception, context: str = None, ignorable: bool = True, main_msg=None) -> ExceptionHandlerDialog:
     """Show (and return) the error dialog.
 
     It does NOT block execution, but should lock the UI (by being a modal dialog).
@@ -192,6 +192,8 @@ def do_error_dialog(exception, context: str = None, ignorable: bool = True, main
 
     if need_to_show_dialog:
         dialog.show()
+
+    return dialog
 
 
 def errorhandler(func, context: str = None, ignorable: bool = True, reraise: bool = True):
