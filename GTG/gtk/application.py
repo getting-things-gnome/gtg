@@ -102,9 +102,18 @@ class Application(Gtk.Application):
                          flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.set_option_context_parameter_string("[gtg://TASK-ID…]")
 
-        self.portal = Xdp.Portal.initable_new()
-        if self.portal:
-            self.settings = self.portal.get_settings()
+        try:
+            self.portal = Xdp.Portal.initable_new()
+        except GLib.Error as e:
+            log.debug("No XDG portal: %s", e)
+            self.portal = None
+
+        # Portal.get_settings() needs libportal >= 0.8
+        get_settings = getattr(self.portal, 'get_settings', None)
+        if get_settings:
+            self.settings = get_settings()
+        else:
+            self.portal = None
 
     # --------------------------------------------------------------------------
     # INIT
@@ -132,15 +141,25 @@ class Application(Gtk.Application):
             self.timer = Timer(self.config)
             self.timer.connect('refresh', self.autoclean)
 
+            # Read the color scheme before building the preferences: they
+            # offer the manual dark mode switch only when there is no portal.
+            portal_dark = None
+            if self.portal:
+                try:
+                    portal_dark = self.settings.read_string(
+                        "org.gnome.desktop.interface",
+                        "color-scheme") == "prefer-dark"
+                except GLib.Error as e:
+                    log.debug("Settings portal unusable, using the dark "
+                              "mode preference: %s", e)
+                    self.portal = None
+
             self.preferences_dialog = Preferences(self)
             self.plugins_dialog = PluginsDialog(self.config_plugins)
 
             if self.portal:
                 self.settings.connect("changed", self.update_theme)
-
-                namespace = "org.gnome.desktop.interface"
-                key = "color-scheme"
-                state = self.settings.read_string(namespace, key) == "prefer-dark"
+                state = portal_dark
             else:
                 state = self.config.get('dark_mode')
 
@@ -345,8 +364,12 @@ class Application(Gtk.Application):
         """
 
         if namespace == "org.gnome.desktop.interface" and key == "color-scheme":
-            state = self.settings.read_string(namespace, key) == "prefer-dark"
-            self.toggle_darkmode(state)
+            try:
+                value = self.settings.read_string(namespace, key)
+            except GLib.Error as e:
+                log.debug("Cannot read the color scheme: %s", e)
+                return
+            self.toggle_darkmode(value == "prefer-dark")
 
     def new_task(self, param=None, action=None):
         """Callback to add a new task."""
