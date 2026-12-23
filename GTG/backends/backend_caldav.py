@@ -111,21 +111,30 @@ def remote_uid(task: Task, namespace: str) -> str:
             or str(task.id))
 
 
+# HTTP transport errors (refused connection, DNS failure, timeout...).
+# caldav >= 2.0 uses niquests, whose errors are not requests errors.
+_TRANSPORT_ERRORS = (requests.exceptions.RequestException,)
+try:
+    import niquests
+    _TRANSPORT_ERRORS += (niquests.exceptions.RequestException,)
+except ImportError:
+    pass
+
+
 def _dav_failure_errno(error):
     """Map a raised exception to the BackendSignals error code that best
     describes it, or None when it is not a known CalDAV failure and must
     propagate untouched.
 
     AuthorizationError is checked first on purpose: it is a subclass of
-    DAVError. Anything that is a transport problem (a requests error such
-    as a refused connection or DNS failure, or any other DAV protocol
-    error) is reported as a network failure, which the GUI shows as a
+    DAVError. Anything that is a transport problem (a requests or niquests
+    error such as a refused connection or DNS failure, or any other DAV
+    protocol error) is reported as a network failure, which the GUI shows as a
     transient warning and the periodic timer will retry on its own.
     """
     if isinstance(error, caldav.lib.error.AuthorizationError):
         return BackendSignals.ERRNO_AUTHENTICATION
-    if isinstance(error, (caldav.lib.error.DAVError,
-                          requests.exceptions.RequestException)):
+    if isinstance(error, (caldav.lib.error.DAVError,) + _TRANSPORT_ERRORS):
         return BackendSignals.ERRNO_NETWORK
     return None
 
