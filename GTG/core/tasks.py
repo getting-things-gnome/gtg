@@ -113,7 +113,7 @@ class Task(StoreItem):
     __gtype_name__ = 'gtg_Task'
 
     def __init__(self, id: UUID, title: str) -> None:
-        self.raw_title = title.strip('\t\n')
+        self.raw_title = title.strip('\t\n') or _('(no title)')
         self.content =  ''
         self.tags: Set[Tag] = set()
         self.status = Status.ACTIVE
@@ -942,8 +942,9 @@ class TaskStore(BaseStore[Task]):
                             raw_id, tid)
             title_element = element.find('title')
             assert title_element is not None, 'Title element not found for task '+str(tid)
-            assert title_element.text is not None, 'Title text not found for task '+str(tid)
-            title = title_element.text
+            # An empty <title/> (e.g. a CalDAV todo without SUMMARY) has
+            # no text; Task falls back to '(no title)'.
+            title = title_element.text or ''
             status = element.get('status')
 
             task = Task(id=tid, title=title)
