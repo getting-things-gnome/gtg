@@ -399,6 +399,9 @@ class CalDAVTest(TestCase):
         calendar.todos.return_value = []
         calendar.add_todo.return_value = self._get_todo(VTODO_ROOT, calendar)
         datastore, backend = self._setup_backend([calendar])
+        # the fallback this guards against only exists with a default
+        # calendar setting (accounts set up by 0.7)
+        backend.set_parameter('default-calendar', 'gantt')
         other_account_calendar = self._mock_calendar(
             'Liste de courses', 'https://server-a/liste-de-courses')
         task = datastore.tasks.new('task of the other account')
