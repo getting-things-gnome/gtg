@@ -1388,9 +1388,19 @@ class Translator:
         # tags from CATEGORIES: Tag objects must come from the datastore
         remote_tags = [CATEGORIES.to_tag(categ)
                        for categ in CATEGORIES.get_dav(todo)]
+        # Compare under the name the tag store gives them (it strips one
+        # leading '@'), or an '@' category is removed and re-added on
+        # every import. Create the tag from the raw name: the store does
+        # the stripping itself. A bare '@' names no tag.
+        remote_names = {}
+        for name in remote_tags:
+            stored = name[1:] if name.startswith('@') else name
+            if stored:
+                remote_names[stored] = name
+        remote_tags = list(remote_names)
         local_tags = set(tag.name for tag in task.tags)
         for to_add in set(remote_tags).difference(local_tags):
-            task.add_tag(datastore.tags.new(to_add))
+            task.add_tag(datastore.tags.new(remote_names[to_add]))
         for to_delete in local_tags.difference(remote_tags):
             task.remove_tag(to_delete)
         task.set_attribute(REMOTE_UID_ATTR, UID_FIELD.get_dav(todo), **nmspc)
