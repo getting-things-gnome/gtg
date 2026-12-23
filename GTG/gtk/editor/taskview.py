@@ -27,7 +27,7 @@ import logging
 from gi.repository import Gtk, GLib, Gdk, GObject, GtkSource
 
 from GTG.core.datastore import Datastore
-from GTG.core.tasks import Status
+from GTG.core.tasks import Status, id_to_uuid
 import GTG.core.urlregex as url_regex
 from webbrowser import open as openurl
 from gettext import gettext as _
@@ -58,6 +58,15 @@ def tag_is_faithfully_representable(name: str) -> bool:
     candidate = '@' + name
     match = TAG_REGEX.match(candidate)
     return bool(match) and match.group(0) == candidate
+
+
+def subtask_reference_id(line: str) -> UUID:
+    """The task id of a '{! id !}' subtask line of the task content.
+
+    0.6 wrote the raw task id there, and CalDAV tasks had the server UID
+    as id, which is not always a UUID: map it like the loader does.
+    """
+    return id_to_uuid(line.replace('{! ', '').replace(' !}', '').strip())
 
 
 def subtask_bullet_span(text: str):
@@ -853,7 +862,7 @@ class TaskView(GtkSource.View):
             # Find the subtasks and store their lines
             if line.lstrip().startswith('{!'):
                 # Get the Task ID
-                tid = UUID(line.replace('{! ', '').replace(' !}', '').strip())
+                tid = subtask_reference_id(line)
 
                 # Remember there's a line for the title at the top
                 real_index = index + 1

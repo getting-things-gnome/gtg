@@ -47,8 +47,11 @@ log = logging.getLogger(__name__)
 # original string always yields the same task id and subtask/parent
 # references written with that string keep pointing to the same task.
 # This mirrors uid_to_task_id in the CalDAV backend, kept separate to
-# avoid the core depending on a backend.
-ID_NAMESPACE = uuid5(NAMESPACE_URL, 'gtg://core/tasks')
+# avoid the core depending on a backend. Both must use the same
+# namespace: a 0.6 task loaded here has to get the id the CalDAV import
+# computes for the same UID, otherwise the first sync after the upgrade
+# takes the local task for one deleted on the server and removes it.
+ID_NAMESPACE = uuid5(NAMESPACE_URL, 'gtg://backend_caldav')
 
 
 def id_to_uuid(task_id) -> UUID:

@@ -594,6 +594,12 @@ class Backend(PeriodicImportBackend):
                     self.datastore.tasks.add(task)
                     counts['created'] += 1
                 else:
+                    # Identity, not a change: an unchanged todo is not
+                    # refilled, and a task loaded from a 0.6 file never
+                    # got this attribute, so record the server UID here
+                    # or a later push sends the GTG id in RELATED-TO.
+                    task.set_attribute(REMOTE_UID_ATTR, uid,
+                                       namespace=self.namespace)
                     result = self._update_task(task, todo)
                     counts[result] += 1
                 # wire hierarchy with real Task objects; __sort_todos
