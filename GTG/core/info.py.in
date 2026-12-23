@@ -31,8 +31,8 @@ from gettext import gettext as _
 # Translator credits are set dynamically in main_window.py, not hardcoded.
 NAME = "Getting Things GNOME!"
 AUTHORS = _("GTG contributors")
-COPYRIGHT = _(f"Copyright © 2008-%d {AUTHORS}") \
-                % date.today().year
+COPYRIGHT = _("Copyright © 2008-{year} {authors}").format(
+    year=date.today().year, authors=AUTHORS)
 SHORT_DESCRIPTION = _("""A personal productivity tool for GNOME,
 inspired by the GTD methodology.""") # A manual line break looks better in the About dialog.
 URL = "https://getting-things-gnome.github.io/"

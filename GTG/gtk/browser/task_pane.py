@@ -248,11 +248,11 @@ class TaskPane(Gtk.ScrolledWindow):
            tags = ', '.join('@' + t.name for t in self.task_filter.tags)
 
            if self.pane == 'active':
-               self.title.set_text(_('{0} (Open)'.format(tags)))
+               self.title.set_text(_('{0} (Open)').format(tags))
            if self.pane == 'workview':
-               self.title.set_text(_('{0} (Actionable)'.format(tags)))
+               self.title.set_text(_('{0} (Actionable)').format(tags))
            if self.pane == 'closed':
-               self.title.set_text(_('{0} (Closed)'.format(tags)))
+               self.title.set_text(_('{0} (Closed)').format(tags))
 
 
     def set_search_query(self, query) -> None:
