@@ -13,12 +13,12 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    # The minimum supported Python version is actually 3.8, but it's not
-    # available on GitHub's ubuntu-24.04 images.
-    - name: Set up Python 3.9
+    # Same Python version as the GNOME 50 Flatpak runtime, which is
+    # what GTG is built and shipped with.
+    - name: Set up Python 3.13
       uses: actions/setup-python@v5
       with:
-        python-version: "3.9"
+        python-version: "3.13"
 
     # Note: we could try and cache the pre-commit environment
     # See the pre-commit docs at https://pre-commit.com/#github-actions-example
@@ -33,7 +33,7 @@ jobs:
         python -m pip install --upgrade pip
         sudo apt-get update
         sudo apt install -y meson gettext itstool libgirepository1.0-dev gir1.2-gtk-4.0 libgtksourceview-5-dev libportal-dev
-        pip install --user pytest pycairo PyGObject==3.50.0 caldav==1.4.0 vobject lxml
+        pip install --user pytest pycairo PyGObject==3.50.0 caldav==1.4.0 vobject lxml typing_extensions
 
     - name: Build and install GTG
       run: |
@@ -44,6 +44,6 @@ jobs:
 
     - name: Run unit tests with Pytest
       run: |
-        export PYTHONPATH=${PWD}/inst/lib/python3.9/site-packages
+        export PYTHONPATH=${PWD}/inst/lib/python3.13/site-packages
         # Provide a fake display server, for tests that need one
         xvfb-run pytest
