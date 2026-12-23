@@ -38,11 +38,12 @@ git pull --rebase
 ### Dependencies
 
 * meson (>= 0.51.0)
-* python3 (>= 3.8)
+* python3 (>= 3.10)
 * python-caldav
 * pycairo
 * pygobject (>= 3.20)
 * lxml
+* typing_extensions
 * itstool
 * gettext
 * GtkSourceView (>= 4.0)
