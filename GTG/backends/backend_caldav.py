@@ -239,7 +239,10 @@ class Backend(PeriodicImportBackend):
             # local publication, the remote push below is still safe.
             logger.error("Main loop unavailable, task %r not published "
                          "to the datastore", task.id)
+        # read before the push rewrites the todo's RELATED-TO
+        parent_ids = self._parent_ids(task)
         self._set_task(task)
+        self._push_parents(parent_ids)
 
     @interruptible
     def remove_task(self, tid) -> None:
@@ -395,11 +398,42 @@ class Backend(PeriodicImportBackend):
     def _remove_task(self, tid: str) -> None:
         todo = self._cache.get_todo(str(tid))
         if todo:
+            parent_ids = [uid_to_task_id(uid)
+                          for uid in PARENT_FIELD.get_dav(todo)]
             self._remove_todo(str(tid), todo)
+            self._push_parents(parent_ids)
         else:
             # Not an error: the task may never have reached the server
             # or may belong to another calendar. Nothing to delete.
             logger.info("No known todo for task(%s), nothing to remove", tid)
+
+    def _parent_ids(self, task: Task) -> set:
+        """Ids of the task's local parent and of its parent on the
+        server, which differ when the task was moved."""
+        ids = {task.parent.id} if task.parent else set()
+        todo = self._cache.get_todo(UID_FIELD.get_gtg(task))
+        if todo:
+            ids.update(uid_to_task_id(uid)
+                       for uid in PARENT_FIELD.get_dav(todo))
+        return ids
+
+    def _push_parents(self, parent_ids) -> None:
+        """A parent's DESCRIPTION lists its subtasks ('[ ] title'): push
+        the parents after a subtask change, or their server text goes stale
+        and replaces their content at the next import. Only parents already
+        on the server; _set_task skips those whose text did not change."""
+        for parent_id in parent_ids:
+            parent = self.datastore.tasks.lookup.get(parent_id)
+            if parent and self._cache.get_todo(UID_FIELD.get_gtg(parent)):
+                try:
+                    self._set_task(parent)
+                except Interrupted:
+                    raise
+                except Exception:
+                    # not the subtask's failure: retry the parent on its own
+                    logger.exception("Pushing parent %s failed, queued",
+                                     parent_id)
+                    self.queue_set_task(parent_id)
 
     #
     # Dav functions
@@ -646,7 +680,13 @@ class Backend(PeriodicImportBackend):
         # recorded before the removal: its 'removed' signals may start
         # the setting thread right away
         self._import_removed.update(removed)
+        parent = task.parent
         self.datastore.tasks.remove(tid)
+        if (parent and str(parent.id) not in gone_uids
+                and self._cache.get_todo(UID_FIELD.get_gtg(parent))):
+            # its DESCRIPTION still lists the removed subtask; only a
+            # parent already on the server, never create one here
+            self.queue_set_task(parent.id)
 
     def _forget_import_removal(self, tid: UUID) -> None:
         """The import is re-creating a task it removed earlier in this
