@@ -146,13 +146,16 @@ def handle_response(dialog: ExceptionHandlerDialog, response: int):
     dialog.close()
 
     # Discard dialog from the queue, now that it has been closed
-    exception_dialog_queue.get()
+    try:
+        exception_dialog_queue.get_nowait()
+    except queue.Empty:
+        pass
 
     # Another exception happened while the dialog was opened
-    # Open the dialog for that new exception
+    # Open the dialog for that new exception, but leave it in the queue
+    # until it is closed in turn
     if not exception_dialog_queue.empty():
-        next_dialog = exception_dialog_queue.get()
-        next_dialog.show()
+        exception_dialog_queue.queue[0].show()
 
 
 # Queue of ExceptionHandlerDialogs to be shown
