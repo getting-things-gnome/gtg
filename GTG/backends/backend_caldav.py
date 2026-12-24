@@ -683,7 +683,13 @@ class Backend(PeriodicImportBackend):
             logger.debug('Found from todo %r and %r', todo, todo.parent)
             return todo, todo.parent
         # fallback: use configured default calendar, or first available
-        default_calendar = self._cache.get_calendar(name=self._parameters.get('default-calendar', 'gtg'))
+        default_name = self._parameters.get('default-calendar')
+        if not default_name:
+            # Accounts set up by 0.6 have no default calendar: 0.6 never
+            # pushed tasks without a calendar tag, so keep it that way
+            # rather than upload tasks the user kept off the server.
+            return None, None
+        default_calendar = self._cache.get_calendar(name=default_name)
         if not default_calendar:
             for __, default_calendar in self._cache.calendars:
                 break

@@ -104,7 +104,7 @@ class CalDAVTest(TestCase):
     @staticmethod
     @patch('GTG.backends.periodic_import_backend.threading.Timer')
     @patch('GTG.backends.backend_caldav.caldav.DAVClient')
-    def _setup_backend(calendars, dav_client, timer):
+    def _setup_backend(calendars, dav_client, timer, extra_parameters=None):
         """A backend wired to a fresh datastore, first import done.
 
         The original helper went through datastore.register_backend,
@@ -119,6 +119,7 @@ class CalDAVTest(TestCase):
         parameters = {'pid': 'favorite', 'service-url': 'color',
                       'username': 'blue', 'password': 'no red', 'period': 1,
                       'is-first-run': False}
+        parameters.update(extra_parameters or {})
         backend = Backend(parameters)
         backend.register_datastore(datastore)
         dav_client.return_value.principal.return_value.calendars\
@@ -269,7 +270,9 @@ class CalDAVTest(TestCase):
                  self._get_todo(VTODO_CHILD, calendar),
                  self._get_todo(VTODO_GRAND_CHILD, calendar)]
         calendar.todos.return_value = todos
-        datastore, backend = self._setup_backend([calendar])
+        # an account set up by 0.7, which stores a default calendar
+        datastore, backend = self._setup_backend(
+            [calendar], extra_parameters={'default-calendar': 'gtg'})
 
         self.assertEqual(4, len(datastore.tasks.lookup))
         task = datastore.tasks.lookup[uid_to_task_id('ROOT')]
@@ -344,7 +347,7 @@ class CalDAVTest(TestCase):
         calendar.add_todo.assert_not_called()
         child_todo.delete.assert_not_called()
 
-        # creating a task without any calendar tag: the new backend
+        # creating a task without any calendar tag: a 0.7 account
         # falls back on the default calendar instead of refusing
         # (questionable when several calendars exist, tracked
         # separately, but it is the current contract)
@@ -390,6 +393,40 @@ class CalDAVTest(TestCase):
         calendar1.add_todo.assert_not_called()
         calendar2.add_todo.assert_called_once()
         todo.delete.assert_called_once()
+
+    def _push_untagged_task(self, calendars, extra_parameters=None):
+        for calendar in calendars:
+            calendar.todos.return_value = []
+            calendar.add_todo.return_value = self._get_todo(VTODO_ROOT,
+                                                            calendar)
+        datastore, backend = self._setup_backend(
+            calendars, extra_parameters=extra_parameters)
+        backend.set_task(datastore.tasks.new('a task kept local'))
+
+    def test_06_account_does_not_push_untagged_tasks(self):
+        """An account configured by 0.6 has no default-calendar setting.
+        0.6 never pushed a task without a calendar tag: after the upgrade,
+        tasks the user kept local must not land in a server calendar."""
+        calendar = self._mock_calendar('gtg', 'https://my.fa.ke/gtg')
+        self._push_untagged_task([calendar])
+        calendar.add_todo.assert_not_called()
+
+    def test_07_account_pushes_untagged_tasks_to_its_default_calendar(self):
+        work = self._mock_calendar('work', 'https://my.fa.ke/work')
+        gtg = self._mock_calendar('gtg', 'https://my.fa.ke/gtg')
+        self._push_untagged_task([work, gtg], {'default-calendar': 'gtg'})
+        work.add_todo.assert_not_called()
+        gtg.add_todo.assert_called_once()
+
+    def test_06_account_still_pushes_tagged_tasks(self):
+        calendar = self._mock_calendar('gtg', 'https://my.fa.ke/gtg')
+        calendar.todos.return_value = []
+        calendar.add_todo.return_value = self._get_todo(VTODO_ROOT, calendar)
+        datastore, backend = self._setup_backend([calendar])
+        task = datastore.tasks.new('a synced task')
+        task.add_tag(datastore.tags.new(CATEGORIES.get_calendar_tag(calendar)))
+        backend.set_task(task)
+        calendar.add_todo.assert_called_once()
 
     def test_task_mark_as_done_from_backend(self):
         calendar = self._mock_calendar()
