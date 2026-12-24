@@ -21,15 +21,40 @@ error to the GUI (a BackendSignals errno the info bar knows how to show)
 and never let the exception kill the sync thread, and it must not even
 try while the machine is offline (#1322, #1324)."""
 
-from unittest import TestCase
+import os
+import subprocess
+import sys
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 import caldav
+# caldav 3 loads its submodules lazily: load the one the backend uses
+import caldav.lib.error  # noqa: F401
 import requests
+
+try:
+    # caldav >= 2.0 talks HTTP through niquests, whose errors are not
+    # requests errors.
+    import niquests
+except ImportError:
+    niquests = None
 
 from GTG.backends.backend_caldav import Backend, _dav_failure_errno
 from GTG.backends.backend_signals import BackendSignals
 from GTG.core.datastore import Datastore
+
+
+class OptionalRequestsTest(TestCase):
+    """caldav >= 2.0 no longer brings requests along: the backend must load
+    without it."""
+
+    def test_backend_loads_without_requests(self):
+        code = ("import sys; import caldav; sys.modules['requests'] = None; "
+                "import GTG.backends.backend_caldav")
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+        result = subprocess.run([sys.executable, '-c', code], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class DavFailureErrnoTest(TestCase):
@@ -42,6 +67,12 @@ class DavFailureErrnoTest(TestCase):
 
     def test_connection_error_is_network(self):
         err = requests.exceptions.ConnectionError('name resolution failed')
+        self.assertEqual(_dav_failure_errno(err),
+                         BackendSignals.ERRNO_NETWORK)
+
+    @skipUnless(niquests, 'niquests is not installed')
+    def test_niquests_connection_error_is_network(self):
+        err = niquests.exceptions.ConnectionError('connection refused')
         self.assertEqual(_dav_failure_errno(err),
                          BackendSignals.ERRNO_NETWORK)
 
@@ -91,6 +122,21 @@ class DoPeriodicImportErrorHandlingTest(TestCase):
         dav_client.return_value.principal.side_effect = \
             requests.exceptions.ConnectionError('temporary failure in name '
                                                 'resolution')
+        signals = BackendSignals()
+        with patch.object(signals, 'backend_failed') as failed:
+            backend.do_periodic_import()  # must not raise
+        failed.assert_called_once_with(backend.get_id(),
+                                       BackendSignals.ERRNO_NETWORK)
+
+    @skipUnless(niquests, 'niquests is not installed')
+    @patch('GTG.backends.backend_caldav.is_connection_up', new=lambda: True)
+    @patch('GTG.backends.periodic_import_backend.threading.Timer')
+    @patch('GTG.backends.backend_caldav.caldav.DAVClient')
+    def test_niquests_network_failure_is_reported_not_raised(self, dav_client,
+                                                             timer):
+        backend = self._backend(dav_client)
+        dav_client.return_value.principal.side_effect = \
+            niquests.exceptions.ConnectionError('connection refused')
         signals = BackendSignals()
         with patch.object(signals, 'backend_failed') as failed:
             backend.do_periodic_import()  # must not raise
