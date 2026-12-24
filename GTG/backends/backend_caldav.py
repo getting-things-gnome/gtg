@@ -685,12 +685,28 @@ class Backend(PeriodicImportBackend):
         # fallback: use configured default calendar, or first available
         default_calendar = self._cache.get_calendar(name=self._parameters.get('default-calendar', 'gtg'))
         if not default_calendar:
-            for __, default_calendar in self._cache.calendars:
-                break
+            for __, calendar in self._cache.calendars:
+                if self._takes_tasks(calendar):
+                    default_calendar = calendar
+                    break
         if default_calendar:
             logger.debug('No calendar found, using default %r', default_calendar)
             return todo, default_calendar
         return None, None
+
+    @staticmethod
+    def _takes_tasks(calendar) -> bool:
+        """Whether tasks can be stored in this calendar. Nextcloud's
+        default 'Personal' calendar takes events only and refuses a task
+        with 403 Forbidden. A calendar that does not tell is trusted."""
+        try:
+            components = calendar.get_supported_components()
+        except Exception as error:  # caldav 1.x raises when not listed
+            logger.debug('Supported components of %r unknown: %r',
+                         calendar, error)
+            return True
+        return not (isinstance(components, (list, tuple, set))
+                    and components and 'VTODO' not in components)
 
     @property
     def namespace(self):

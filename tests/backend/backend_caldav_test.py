@@ -366,6 +366,48 @@ class CalDAVTest(TestCase):
         calendar.add_todo.assert_not_called()
         child_todo.delete.assert_called_once()
 
+    def test_fallback_skips_calendar_without_tasks(self):
+        """Nextcloud's default 'Personal' calendar takes events only: an
+        untagged task must go to the first calendar that takes tasks."""
+        events = self._mock_calendar('Personal', 'https://my.fa.ke/personal/')
+        events.get_supported_components.return_value = ['VEVENT']
+        tasks = self._mock_calendar('Tasks', 'https://my.fa.ke/tasks/')
+        tasks.get_supported_components.return_value = ['VEVENT', 'VTODO']
+        events.todos.return_value = tasks.todos.return_value = []
+        datastore, backend = self._setup_backend([events, tasks])
+        # a 0.7 account whose default calendar does not exist
+        backend.set_parameter('default-calendar', 'gtg')
+        events.add_todo.return_value = self._get_todo(VTODO_ROOT, events)
+        tasks.add_todo.return_value = self._get_todo(VTODO_ROOT, tasks)
+        backend.set_task(datastore.tasks.new('brand new task'))
+        events.add_todo.assert_not_called()
+        tasks.add_todo.assert_called_once()
+
+    def test_fallback_keeps_calendar_that_does_not_tell(self):
+        """A server that does not list the supported components keeps
+        the previous behaviour: the first calendar is used."""
+        calendar = self._mock_calendar()
+        calendar.get_supported_components.return_value = []
+        calendar.todos.return_value = []
+        datastore, backend = self._setup_backend([calendar])
+        # a 0.7 account whose default calendar does not exist
+        backend.set_parameter('default-calendar', 'gtg')
+        calendar.add_todo.return_value = self._get_todo(VTODO_ROOT, calendar)
+        backend.set_task(datastore.tasks.new('brand new task'))
+        calendar.add_todo.assert_called_once()
+
+    def test_fallback_keeps_calendar_when_the_check_fails(self):
+        """caldav 1.x raises when the server does not list them."""
+        calendar = self._mock_calendar()
+        calendar.get_supported_components.side_effect = KeyError('set')
+        calendar.todos.return_value = []
+        datastore, backend = self._setup_backend([calendar])
+        # a 0.7 account whose default calendar does not exist
+        backend.set_parameter('default-calendar', 'gtg')
+        calendar.add_todo.return_value = self._get_todo(VTODO_ROOT, calendar)
+        backend.set_task(datastore.tasks.new('brand new task'))
+        calendar.add_todo.assert_called_once()
+
     def test_switch_calendar(self):
         calendar1 = self._mock_calendar()
         calendar2 = self._mock_calendar('other calendar', 'http://no.whe.re/')
