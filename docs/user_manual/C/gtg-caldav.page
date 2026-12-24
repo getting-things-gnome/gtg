@@ -10,7 +10,7 @@
       <link type="seealso" xref="gtg-add-sync"/>
 
 
-      <revision pkgversion="0.6.0" date="2022-01-21" status="candidate"/>
+      <revision pkgversion="0.7.0" date="2026-12-24" status="candidate"/>
    <credit type="author copyright">
       <name>Danielle Vansia</name>
       <email its:translate="no">daniellevansia@gmail.com</email>
@@ -30,8 +30,8 @@
 
   <p>CalDAV is a calendaring protocol that allows a client to access items from a server. Many calendar and task services (often included in groupware packages) provide this feature. <app>GTG</app> provides support for this standard to be able to manage all your tasks in one place. The options and required fields for the CalDAV Sync Service are described below. Once you have filled in all of the required information, click <em style="strong">Enable syncing</em> to start importing your CalDAV items.</p>
 
-	<note style="tip"><p>If you do not see CalDAV as an option in the dropdown on the Synchornization Services window, then you may not have the necessary dependency (the <code>python-caldav</code> module) installed. You can install this with <code>pip install caldav</code>.</p></note>
-	<note style="important"><p>Tasks need to be tagged in <app>GTG</app> with <code>DAV_[CALENDAR_NAME]</code> to be synced.</p></note>
+	<note style="tip"><p>If you do not see CalDAV as an option in the dropdown on the Synchronization Services window, then you may not have the necessary dependency (the <code>python-caldav</code> module) installed. You can install this with <code>pip install caldav</code>.</p></note>
+	<note style="important"><p>Tasks are synced with the task list named in their <code>DAV_[LIST_NAME]</code> tag. Tasks imported from the server get this tag automatically. See <link xref="gtg-caldav#setup">Recommended setup</link> for tasks created in <app>GTG</app> without such a tag.</p></note>
 
 <terms>
 <item>
@@ -52,11 +52,28 @@
 
 <note style="important"><p>The CalDAV provider might give you a URL for a specific calendar, but actually send the todos from all calendars. In this case, the CalDAV backend will end up syncing all calendars.</p></note>
 
-
 <figure>
   <title>CalDAV Sync Service</title>
   <desc> </desc>
  <media type="image" mime="image/png" src="figures/caldav.png"/>
 </figure>
+
+<section id="setup">
+  <title>Recommended setup</title>
+  <list>
+    <item><p><em style="strong">Use a task list, not an event calendar.</em> CalDAV calendars can hold events, tasks, or both. On Nextcloud, create a list in the <app>Tasks</app> app: on recent versions, the default <em>Personal</em> calendar only accepts events, so tasks cannot be stored there.</p></item>
+    <item><p><em style="strong">Name one task list "gtg".</em> Tasks created in <app>GTG</app> without a <code>DAV_</code> tag are sent to the list named exactly <em>gtg</em> (lower case), or else to the first list that accepts tasks. Accounts first set up with <app>GTG</app> 0.6 only sync tagged tasks.</p></item>
+    <item><p><em style="strong">Service URL.</em> The address of the server is enough, for example <code>https://cloud.example.org/remote.php/dav/</code> on Nextcloud. <app>GTG</app> syncs all the task lists of the account.</p></item>
+    <item><p><em style="strong">Several accounts.</em> Avoid giving the same name to task lists of two different accounts: a <code>DAV_</code> tag only carries the list name.</p></item>
+  </list>
+</section>
+
+<section id="limits">
+  <title>Known limitations</title>
+  <list>
+    <item><p>Some clients do not increase the task's version number (<code>SEQUENCE</code>) when they change a task: <app>Nextcloud Tasks</app> and <app>Tasks.org</app> do not, and other clients may behave the same. <app>GTG</app> does not import such changes. Make these changes in <app>GTG</app>, or check them there after editing elsewhere.</p></item>
+  </list>
+</section>
+
 
 </page>
