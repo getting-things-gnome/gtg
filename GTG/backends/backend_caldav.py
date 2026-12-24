@@ -31,7 +31,6 @@ from gettext import gettext as _
 from hashlib import md5
 
 import caldav
-import requests
 from dateutil.tz import UTC
 from gi.repository import GLib
 from GTG.backends.backend_signals import BackendSignals
@@ -112,8 +111,14 @@ def remote_uid(task: Task, namespace: str) -> str:
 
 
 # HTTP transport errors (refused connection, DNS failure, timeout...).
-# caldav >= 2.0 uses niquests, whose errors are not requests errors.
-_TRANSPORT_ERRORS = (requests.exceptions.RequestException,)
+# caldav < 2.0 uses requests; caldav >= 2.0 uses niquests, whose errors are
+# not requests errors, and no longer installs requests.
+_TRANSPORT_ERRORS = ()
+try:
+    import requests
+    _TRANSPORT_ERRORS += (requests.exceptions.RequestException,)
+except ImportError:
+    pass
 try:
     import niquests
     _TRANSPORT_ERRORS += (niquests.exceptions.RequestException,)

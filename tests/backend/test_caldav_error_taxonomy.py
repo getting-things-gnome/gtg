@@ -21,6 +21,9 @@ error to the GUI (a BackendSignals errno the info bar knows how to show)
 and never let the exception kill the sync thread, and it must not even
 try while the machine is offline (#1322, #1324)."""
 
+import os
+import subprocess
+import sys
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
@@ -39,6 +42,19 @@ except ImportError:
 from GTG.backends.backend_caldav import Backend, _dav_failure_errno
 from GTG.backends.backend_signals import BackendSignals
 from GTG.core.datastore import Datastore
+
+
+class OptionalRequestsTest(TestCase):
+    """caldav >= 2.0 no longer brings requests along: the backend must load
+    without it."""
+
+    def test_backend_loads_without_requests(self):
+        code = ("import sys; import caldav; sys.modules['requests'] = None; "
+                "import GTG.backends.backend_caldav")
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+        result = subprocess.run([sys.executable, '-c', code], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class DavFailureErrnoTest(TestCase):
