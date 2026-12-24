@@ -391,6 +391,26 @@ class CalDAVTest(TestCase):
         calendar2.add_todo.assert_called_once()
         todo.delete.assert_called_once()
 
+    def test_task_of_another_account_is_not_pushed(self):
+        """#1388: with two CalDAV accounts, a task tagged with a calendar
+        of the other account must not land in this account's default
+        calendar."""
+        calendar = self._mock_calendar('gantt', 'https://server-b/gantt')
+        calendar.todos.return_value = []
+        calendar.add_todo.return_value = self._get_todo(VTODO_ROOT, calendar)
+        datastore, backend = self._setup_backend([calendar])
+        # the fallback this guards against only exists with a default
+        # calendar setting (accounts set up by 0.7)
+        backend.set_parameter('default-calendar', 'gantt')
+        other_account_calendar = self._mock_calendar(
+            'Liste de courses', 'https://server-a/liste-de-courses')
+        task = datastore.tasks.new('task of the other account')
+        task.add_tag(datastore.tags.new(
+            CATEGORIES.get_calendar_tag(other_account_calendar)))
+
+        backend.set_task(task)
+        calendar.add_todo.assert_not_called()
+
     def test_task_mark_as_done_from_backend(self):
         calendar = self._mock_calendar()
         todo = self._get_todo(VTODO_ROOT, calendar)
@@ -906,3 +926,198 @@ class ServerSideSubtaskDeletionTest(TestCase):
         self.assertNotIn(child_id, backend.datastore.tasks.lookup,
                          'a subtask deleted on the server must not '
                          'survive the next import')
+
+
+VTODO_OF_ACCOUNT = """BEGIN:VTODO\r
+CREATED:20201212T092155Z\r
+DTSTAMP:20201212T172830Z\r
+LAST-MODIFIED:20201212T172558Z\r
+STATUS:NEEDS-ACTION\r
+SUMMARY:task of account {account}\r
+UID:{account}-1\r
+END:VTODO\r\n"""
+
+
+@patch('GTG.backends.backend_caldav.is_connection_up', new=lambda: True)
+class SameCalendarNameTest(TestCase):
+    """Two CalDAV accounts that both have a calendar named 'Personal'
+    (Nextcloud's default) share the DAV_Personal tag. Each account used
+    to take the other one's tasks for its own todos deleted on the
+    server, deleting them locally and on both servers, and to push them
+    into its own calendar."""
+
+    def setUp(self):
+        timer = patch('GTG.backends.periodic_import_backend.threading.Timer')
+        timer.start()
+        self.addCleanup(timer.stop)
+        self.datastore = Datastore()
+        self.calendars = {}
+        for account in 'AB':
+            calendar = Mock()
+            calendar.name = 'Personal'
+            calendar.url = f'https://server-{account}/personal'
+            todo = self._todo(account, calendar)
+            calendar.todos.return_value = [todo]
+            calendar.todo_by_uid.side_effect = NotFoundError
+            calendar.add_todo.return_value = todo
+            self.calendars[account] = calendar
+        self.removed = []
+        self.datastore.tasks.connect(
+            'removed', lambda __, task: self.removed.append(task.title))
+
+    @staticmethod
+    def _todo(account, calendar):
+        todo = Mock()
+        todo.instance.vtodo = vobject.readOne(
+            VTODO_OF_ACCOUNT.format(account=account))
+        todo.parent = calendar
+        return todo
+
+    def _start(self, account, **extra_parameters):
+        """Register a fresh backend for account, as at GTG startup."""
+        parameters = {'pid': account, 'service-url': account,
+                      'username': account, 'password': 'p', 'period': 1,
+                      'is-first-run': False}
+        parameters.update(extra_parameters)
+        backend = Backend(parameters)
+        backend.register_datastore(self.datastore)
+        with patch('GTG.backends.backend_caldav.caldav.DAVClient') as dav:
+            dav.return_value.principal.return_value.calendars\
+                .return_value = [self.calendars[account]]
+            backend.initialize()
+        self.datastore.backends[backend.get_id()] = backend
+        return backend
+
+    def _restart(self, *order):
+        """A new GTG session: task attributes are not persisted."""
+        self.datastore.backends.clear()
+        for task in self.datastore.tasks.lookup.values():
+            task.attributes.clear()
+        backends = {account: self._start(account) for account in 'AB'}
+        for account in order:
+            backends[account].do_periodic_import()
+        return backends
+
+    def _task(self, account):
+        return self.datastore.tasks.lookup.get(uid_to_task_id(f'{account}-1'))
+
+    def _assert_nothing_deleted(self):
+        # The owner's next import brings a lost task back: also check
+        # that no task was ever removed, not only the final state.
+        self.assertEqual([], self.removed)
+        self.assertIsNotNone(self._task('A'))
+        self.assertIsNotNone(self._task('B'))
+
+    def test_first_session_deletes_nothing(self):
+        backends = {account: self._start(account) for account in 'AB'}
+        for account in 'ABA':
+            backends[account].do_periodic_import()
+        self._assert_nothing_deleted()
+
+    def test_restart_deletes_nothing(self):
+        self._restart('A', 'B')
+        for order in ('AB', 'BA'):
+            backends = self._restart(*order)
+            for account in order:
+                backends[account].do_periodic_import()
+        self._assert_nothing_deleted()
+
+    def test_task_of_the_other_account_is_not_pushed(self):
+        backends = {account: self._start(account) for account in 'AB'}
+        backends['A'].do_periodic_import()
+        backends['B'].do_periodic_import()
+        backends['A'].set_task(self._task('B'))
+        self.calendars['A'].add_todo.assert_not_called()
+
+    def test_task_deleted_on_its_server_is_still_deleted(self):
+        backends = self._restart('A', 'B')
+        self.calendars['B'].todos.return_value = []
+        backends['B'].do_periodic_import()
+        self.assertIsNone(self._task('B'))
+        self.assertIsNotNone(self._task('A'))
+
+    def test_account_without_that_calendar_does_not_hold_deletions(self):
+        self._restart('A', 'B')
+        self.calendars['B'].name = 'Work'
+        self.calendars['A'].todos.return_value = []
+        backends = self._restart()
+        backends['B']._refresh_calendar_list()  # B lists, not imported yet
+        backends['A'].do_periodic_import()
+        self.assertIsNone(self._task('A'))
+
+    def test_task_deleted_while_gtg_was_closed_is_still_deleted(self):
+        self._restart('A', 'B')
+        self.calendars['B'].todos.return_value = []
+        self._restart('A', 'B')
+        self.assertIsNone(self._task('B'))
+        self.assertIsNotNone(self._task('A'))
+
+    def test_other_account_finishing_its_first_import_meanwhile(self):
+        self._restart('A', 'B')
+        backends = self._restart()
+        other = backends['B']._cache
+        backends['B']._refresh_calendar_list()  # B's import has started
+        get_todo = other.get_todo
+
+        def get_todo_then_finish(uid):
+            # B's import completes right after A looked into its cache
+            todo = get_todo(uid)
+            other.get_todo = get_todo
+            other.set_todo(self.calendars['B'].todos.return_value[0], uid)
+            other.initialized = True
+            return todo
+        other.get_todo = get_todo_then_finish
+        backends['A'].do_periodic_import()
+        self._assert_nothing_deleted()
+
+    def test_disabled_account_does_not_hold_deletions(self):
+        self._restart('A', 'B')
+        self.calendars['A'].todos.return_value = []
+        self.datastore.backends.clear()
+        # GTG does not initialize a disabled backend
+        disabled = Backend({'pid': 'B', 'service-url': 'B', 'username': 'B',
+                            'password': 'p', 'period': 1,
+                            'is-first-run': False, 'Default': False,
+                            'enabled': False})
+        disabled.register_datastore(self.datastore)
+        self.datastore.backends[disabled.get_id()] = disabled
+        self._start('A').do_periodic_import()
+        self.assertIsNone(self._task('A'))
+
+    def test_deletion_on_a_calendar_shared_by_both_accounts(self):
+        """The same calendar reached from both accounts, or one server
+        configured twice: a todo deleted there still goes away."""
+        for calendar in self.calendars.values():
+            calendar.todos.return_value = [self._todo('S', calendar)]
+        backends = self._restart('A', 'B')
+        shared = self.datastore.tasks.lookup.get(uid_to_task_id('S-1'))
+        self.assertIsNotNone(shared)
+        for calendar in self.calendars.values():
+            calendar.todos.return_value = []
+        for account in 'ABAB':
+            backends[account].do_periodic_import()
+        self.assertNotIn(shared.id, self.datastore.tasks.lookup)
+
+    def _shared_task_gone_from_both_servers(self, status='NEEDS-ACTION'):
+        """S-1 on a calendar reached from both accounts, imported by
+        both, then no longer returned by either server."""
+        for calendar in self.calendars.values():
+            todo = self._todo('S', calendar)
+            todo.instance.vtodo.status.value = status
+            calendar.todos.return_value = [todo]
+        backends = self._restart('A', 'B')
+        for calendar in self.calendars.values():
+            calendar.todos.return_value = []
+        return backends, self.datastore.tasks.lookup[uid_to_task_id('S-1')]
+
+    def test_completed_shared_todo_stays_in_the_cache(self):
+        # later imports do not fetch completed todos: missing is normal
+        backends, task = self._shared_task_gone_from_both_servers('COMPLETED')
+        backends['A'].do_periodic_import()
+        self.assertIsNotNone(backends['A']._cache.get_todo(str(task.id)))
+
+    def test_shared_todo_created_during_the_import_stays_in_the_cache(self):
+        backends, task = self._shared_task_gone_from_both_servers()
+        task.date_added = datetime.now() + timedelta(days=1)
+        backends['A'].do_periodic_import()
+        self.assertIsNotNone(backends['A']._cache.get_todo(str(task.id)))

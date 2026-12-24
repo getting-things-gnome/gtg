@@ -540,6 +540,15 @@ class Backend(PeriodicImportBackend):
         calendar_tasks = dict(self._get_calendar_tasks(calendar))
         missing_plan = []
         for uid in set(calendar_tasks).difference(todo_uids):
+            task = calendar_tasks[uid]
+            if self._may_belong_to_another_account(task, calendar):
+                # Gone from our server (later runs fetch active todos
+                # only): forget it, so that when one calendar is reached
+                # from both accounts, the other one can delete it.
+                if (import_started_on >= task.date_added
+                        and task.status == TaskStatus.ACTIVE):
+                    self._cache.del_todo(uid)
+                continue
             action = self._plan_missing_task_action(uid, calendar_tasks,
                                                     import_started_on)
             if action is not None:
@@ -663,6 +672,37 @@ class Backend(PeriodicImportBackend):
     # Utility methods
     #
 
+    def _may_belong_to_another_account(self, task: Task, calendar: iCalendar,
+                                       until_ready: bool = True) -> bool:
+        """Whether a task tagged with one of our calendars may be held by
+        another CalDAV account instead.
+
+        A calendar tag only carries the calendar name, so two accounts
+        with a calendar of the same name (Nextcloud's default 'Personal')
+        share it: each account took the other one's tasks for its own
+        todos deleted on the server, and deleted them locally and on both
+        servers. A task is the other account's if that account holds it
+        in its cache. With until_ready, an account that has not finished
+        its first import yet, and may have that calendar name, holds
+        everything: it cannot tell yet.
+        """
+        tid = str(task.id)
+        for backend in list(self.datastore.backends.values()):
+            if (backend is self or not isinstance(backend, Backend)
+                    or not backend.is_enabled()):
+                continue
+            cache = backend._cache
+            # Read before the cache: an account finishing its first
+            # import in between must not look ready without the task.
+            ready = cache.initialized
+            if cache.get_todo(tid) is not None:
+                return True
+            if until_ready and not ready and (
+                    not cache.calendars_by_name
+                    or calendar.name in cache.calendars_by_name):
+                return True
+        return False
+
     def _get_todo_and_calendar(self, task: Task):
         """For a given task, try to get the todo out of the cache and figures
         out its calendar if one is linked to it"""
@@ -670,6 +710,9 @@ class Backend(PeriodicImportBackend):
         # lookup by task
         for __, calendar in self._cache.calendars:
             if CATEGORIES.has_calendar_tag(task, calendar):
+                if not todo and self._may_belong_to_another_account(
+                        task, calendar, until_ready=False):
+                    return None, None
                 logger.debug('Found from task tag %r and %r', todo, calendar)
                 return todo, calendar
         cname = task.get_attribute('calendar_name', namespace=self.namespace)
@@ -682,6 +725,13 @@ class Backend(PeriodicImportBackend):
         if todo and getattr(todo, 'parent', None):
             logger.debug('Found from todo %r and %r', todo, todo.parent)
             return todo, todo.parent
+        # A calendar tag that matches none of our calendars means the
+        # task belongs to another CalDAV account (#1388): leave it to
+        # that account instead of pushing it into our default calendar.
+        if any(tag.name.lstrip('@').startswith(DAV_TAG_PREFIX)
+               for tag in task.tags):
+            logger.debug('%r has a calendar tag of another account', task)
+            return todo, None
         # fallback: use configured default calendar, or first available
         default_calendar = self._cache.get_calendar(name=self._parameters.get('default-calendar', 'gtg'))
         if not default_calendar:
