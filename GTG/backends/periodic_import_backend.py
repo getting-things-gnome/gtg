@@ -21,11 +21,14 @@ Contains PeriodicImportBackend, a GenericBackend specialized for checking the
 remote backend in polling.
 """
 
+import logging
 import threading
 
 from GTG.backends.generic_backend import GenericBackend
 from GTG.backends.backend_signals import BackendSignals
-from GTG.core.interruptible import interruptible
+from GTG.core.interruptible import Interrupted, interruptible
+
+log = logging.getLogger(__name__)
 
 
 class PeriodicImportBackend(GenericBackend):
@@ -76,13 +79,21 @@ class PeriodicImportBackend(GenericBackend):
 
             # execute the iteration
             self.running_iteration = True
-            self._start_get_tasks()
-            self.running_iteration = False
+            try:
+                self._start_get_tasks()
+            except Interrupted:
+                raise
+            except Exception:
+                # Log it but keep the periodic import alive: a stuck
+                # running_iteration would turn every later tick and
+                # "Synchronize now" into a no-op until restart.
+                log.exception("Periodic import failed for %r, the next "
+                              "cycle will retry", self.get_id())
+            finally:
+                self.running_iteration = False
             self.cancellation_point()
 
             # execute eventual urgent iteration
-            # NOTE: this way, if the iteration fails, the whole periodic import
-            #      cycle fails.
             if self.urgent_iteration:
                 self.urgent_iteration = False
                 self.start_get_tasks()
@@ -95,8 +106,10 @@ class PeriodicImportBackend(GenericBackend):
         """
         self.cancellation_point()
         BackendSignals().backend_sync_started(self.get_id())
-        self.do_periodic_import()
-        BackendSignals().backend_sync_ended(self.get_id())
+        try:
+            self.do_periodic_import()
+        finally:
+            BackendSignals().backend_sync_ended(self.get_id())
 
     def quit(self, disable=False):
         """
