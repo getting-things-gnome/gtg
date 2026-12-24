@@ -391,6 +391,26 @@ class CalDAVTest(TestCase):
         calendar2.add_todo.assert_called_once()
         todo.delete.assert_called_once()
 
+    def test_task_of_another_account_is_not_pushed(self):
+        """#1388: with two CalDAV accounts, a task tagged with a calendar
+        of the other account must not land in this account's default
+        calendar."""
+        calendar = self._mock_calendar('gantt', 'https://server-b/gantt')
+        calendar.todos.return_value = []
+        calendar.add_todo.return_value = self._get_todo(VTODO_ROOT, calendar)
+        datastore, backend = self._setup_backend([calendar])
+        # the fallback this guards against only exists with a default
+        # calendar setting (accounts set up by 0.7)
+        backend.set_parameter('default-calendar', 'gantt')
+        other_account_calendar = self._mock_calendar(
+            'Liste de courses', 'https://server-a/liste-de-courses')
+        task = datastore.tasks.new('task of the other account')
+        task.add_tag(datastore.tags.new(
+            CATEGORIES.get_calendar_tag(other_account_calendar)))
+
+        backend.set_task(task)
+        calendar.add_todo.assert_not_called()
+
     def test_task_mark_as_done_from_backend(self):
         calendar = self._mock_calendar()
         todo = self._get_todo(VTODO_ROOT, calendar)
