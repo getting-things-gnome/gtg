@@ -179,6 +179,11 @@ class Backend(PeriodicImportBackend):
         super().__init__(parameters)
         self._dav_client = None
         self._cache = TodoCache()
+        # ids (str) of the tasks the import removed locally because
+        # their todo is gone from the server: the datastore echoes those
+        # removals back as local deletions to push, remove_task must
+        # skip them.
+        self._import_removed = set()
 
     def initialize(self) -> None:
         super().initialize()
@@ -241,6 +246,12 @@ class Backend(PeriodicImportBackend):
         """Push a local deletion to the server. The task is already
         gone from the local store (that removal is what triggered the
         'removed' signal), so this must only delete the remote todo."""
+        if tid is not None and str(tid) in self._import_removed:
+            # removed by the import, not by the user: the todo is
+            # already gone from this calendar, and the cache may now
+            # hold a live todo for that id (moved to another calendar)
+            self._import_removed.discard(str(tid))
+            return
         if self._parameters["is-first-run"] or not self._cache.initialized:
             logger.warning("not loaded yet, ignoring remove_task")
             return
@@ -567,12 +578,14 @@ class Backend(PeriodicImportBackend):
             # Deletions and forced refreshes decided by
             # _plan_missing_task_action, applied before the import loop
             # as the historical order did.
+            gone_uids = {action[1] for action in missing_plan
+                         if action[0] == 'delete'}
             for action in missing_plan:
                 if action[0] == 'delete':
                     __, uid = action
                     counts['deleted'] += 1
                     self._cache.del_todo(uid)
-                    self.datastore.tasks.remove(UUID(uid))
+                    self._remove_gone_task(UUID(uid), gone_uids)
                 else:  # ('update', task, todo)
                     __, task, todo = action
                     result = self._update_task(task, todo, force=True)
@@ -588,6 +601,7 @@ class Backend(PeriodicImportBackend):
                 # Updating and creating task according to todos
                 task = self.datastore.tasks.lookup.get(tid)
                 if not task:  # not found, creating it
+                    self._forget_import_removal(tid)
                     task = Task(id=tid, title='')
                     Translator.fill_task(todo, task, self.namespace,
                                          self.datastore)
@@ -608,6 +622,47 @@ class Backend(PeriodicImportBackend):
                 if logger.isEnabledFor(logging.DEBUG):
                     if Translator.should_sync(task, self.namespace, todo):
                         logger.warning("Shouldn't be diff for %r", uid)
+
+    def _remove_gone_task(self, tid: UUID, gone_uids: set) -> None:
+        """Remove locally a task whose todo is gone from the server.
+
+        Subtasks not themselves gone from the server (gone_uids) are
+        detached first, so the cascade of the removal does not take
+        them along. Every task removed is recorded so that remove_task
+        does not push its removal back.
+        """
+        task = self.datastore.tasks.lookup.get(tid)
+        if task is None:  # already removed along with its parent
+            return
+        to_walk, removed = [task], []
+        while to_walk:
+            current = to_walk.pop()
+            removed.append(str(current.id))
+            for child in list(current.children):
+                if str(child.id) in gone_uids:
+                    to_walk.append(child)
+                else:
+                    self.datastore.tasks.unparent(child.id)
+        # recorded before the removal: its 'removed' signals may start
+        # the setting thread right away
+        self._import_removed.update(removed)
+        self.datastore.tasks.remove(tid)
+
+    def _forget_import_removal(self, tid: UUID) -> None:
+        """The import is re-creating a task it removed earlier in this
+        cycle (todo moved to another calendar): drop the echo of that
+        removal still queued, so that a later deletion by the user is
+        pushed instead of being skipped."""
+        if str(tid) not in self._import_removed:
+            return
+        try:
+            self.to_remove.remove(tid)
+        except (ValueError, IndexError):
+            # not queued (ValueError), or the setting thread popped from
+            # the queue during the scan (IndexError, 'deque mutated'):
+            # nothing was removed, leave the entry to remove_task
+            return
+        self._import_removed.discard(str(tid))
 
     def _update_task(self, task: Task, todo: iCalendar, force: bool = False):
         if not force:
